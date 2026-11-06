@@ -1,237 +1,346 @@
 package fr.td.domaine;
 
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Dossier ouvert pour un sinistre : instruction, indemnisation, contestation.
+ * Suivi d'un seul sinistre, de l'ouverture à la clôture.
+ * Le gestionnaire est final : il ne change jamais (A15, H10).
  */
 public class DossierSinistre {
 
-    /** H2 — silence de l'assuré au-delà de ce délai = acceptation tacite. */
-    public static final int JOURS_SILENCE_ACCEPTATION_TACITE = 15;
+    private static final CalculIndemnite CALCUL = new CalculIndemnite();
 
     private final DossierSinistreId id;
+    private final Sinistre sinistre;
+    private final GestionnaireId gestionnaire;
+    private EtatDossier etat = EtatDossier.DECLARE;
+    private Declaration declaration;
+    private boolean conducteurNonDeclare;
     private Responsabilite responsabilite;
-    private Montant dommagesEstimes;
-    /** Valeur du véhicule renvoyée par Expertis (simulée). */
-    private Montant valeurVehiculeFixeeParExpert;
-    private Montant montantPropose;
-    private int contestations;
-    private boolean indemnisationSuspendue;
-    private boolean classeSansSuite;
-    private boolean declarationEnRetard;
-    private LocalDate dateAccordAssuré;
-    private boolean couvertureConfirmee;
+    private LocalDate dateResponsabilite;
+    private DommagesEstimes dommages;
+    private RapportExpertise rapport;
+    private Facture facture;
+    private MontantPropose proposition;
+    private Accord accord;
+    private SuspicionFraude suspicion;
+    private EtatDossier etatAvantSuspension;
+    private boolean suspensionConfirmee;
+    private Versement versement;
 
-    public DossierSinistre(DossierSinistreId id) {
+    public DossierSinistre(DossierSinistreId id, Sinistre sinistre, GestionnaireId gestionnaire) {
         this.id = Objects.requireNonNull(id);
+        this.sinistre = Objects.requireNonNull(sinistre);
+        this.gestionnaire = Objects.requireNonNull(gestionnaire);
     }
 
     public DossierSinistreId id() {
         return id;
     }
 
+    public GestionnaireId gestionnaire() {
+        return gestionnaire;
+    }
+
+    public EtatDossier etat() {
+        return etat;
+    }
+
+    public Declaration declaration() {
+        return declaration;
+    }
+
+    public boolean conducteurNonDeclare() {
+        return conducteurNonDeclare;
+    }
+
     public Responsabilite responsabilite() {
         return responsabilite;
     }
 
-    public Montant montantPropose() {
-        return montantPropose;
+    public LocalDate dateResponsabilite() {
+        return dateResponsabilite;
     }
 
-    public int contestations() {
-        return contestations;
+    public MontantPropose proposition() {
+        return proposition;
     }
 
-    public boolean indemnisationSuspendue() {
-        return indemnisationSuspendue;
+    public Accord accord() {
+        return accord;
     }
 
-    public boolean declarationEnRetard() {
-        return declarationEnRetard;
+    public SuspicionFraude suspicion() {
+        return suspicion;
     }
 
-    public boolean classeSansSuite() {
-        return classeSansSuite;
+    public Versement versement() {
+        return versement;
     }
 
-    public LocalDate dateAccordAssuré() {
-        return dateAccordAssuré;
+    /** A2 : le retard est noté par Declaration. H12 : ni constat ni geste en vol et bris de glace. */
+    public void enregistrerDeclaration(Declaration declaration) {
+        exigerEtat(EtatDossier.DECLARE);
+        this.declaration = Objects.requireNonNull(declaration);
+        boolean sansTiers = sinistre.garantie() == Garantie.VOL
+                || sinistre.garantie() == Garantie.BRIS_DE_GLACE;
+        if (sansTiers && declaration.constat() == null) {
+            retenirResponsabilite(new Responsabilite(0), declaration.date());
+        }
     }
 
-    /** A4 — responsabilité fixée à 0 %, 50 % ou 100 %. */
-    public void fixerResponsabilite(Responsabilite responsabilite) {
-        this.responsabilite = Objects.requireNonNull(responsabilite);
+    /** H3 : noté pour le gestionnaire, sans effet sur la couverture. */
+    public void noterConducteur(ContratLu contrat) {
+        exigerDeclaration();
+        this.conducteurNonDeclare = !contrat.aDeclare(declaration.conducteur());
     }
 
-    /**
-     * A3 — couverture selon l'état contrat / garanties lus dans ContratPlus (simulés).
-     */
-    public void verifierCouverture(boolean contratActifALaDateDuSinistre, boolean garantieSouscrite) {
-        if (!contratActifALaDateDuSinistre || !garantieSouscrite) {
+    /** A3, A17. */
+    public CouvertureVerifiee verifierCouverture(ContratLu contrat) {
+        exigerDeclaration();
+        exigerEtat(EtatDossier.DECLARE);
+        if (!contrat.couvre(sinistre)) {
             throw new CouvertureRefusee(
                     "un sinistre n'est couvert que si le contrat était actif et la garantie souscrite");
         }
-        this.couvertureConfirmee = true;
+        this.etat = EtatDossier.EN_INSTRUCTION;
+        return new CouvertureVerifiee(id);
     }
 
-    /**
-     * A2 — déclaration hors délai : le retard est noté, pas de refus d'office.
-     *
-     * @param delaiMaxJoursOuvres 5 jours (cas général) ou 2 jours (vol)
-     */
-    public void enregistrerDeclaration(LocalDate dateSinistre, LocalDate dateDeclaration,
-                                       int delaiMaxJoursOuvres) {
-        int ecoule = JoursOuvres.entre(dateSinistre, dateDeclaration);
-        this.declarationEnRetard = ecoule > delaiMaxJoursOuvres;
-    }
-
-    /**
-     * A12 — suspicion de fraude : &lt; 15 jours après souscription, ou 3e sinistre en 12 mois.
-     * H1 — les bris de glace et sinistres non responsables comptent dans le total
-     *      (hypothèse faute de dossier section 9 étudiant ; point 4 section 12).
-     *
-     * @param sinistresComptabilisesSur12Mois nombre déjà comptés avant ce dossier (H1 / A18)
-     */
-    public void evaluerSuspicionFraude(LocalDate dateSinistre, LocalDate dateSouscription,
-                                       int sinistresComptabilisesSur12Mois) {
-        if (classeSansSuite) {
-            return;
+    /** A4 : d'après le constat amiable. */
+    public void fixerResponsabilite(LocalDate date) {
+        exigerDeclaration();
+        if (declaration.constat() == null) {
+            throw new IllegalStateException("sans constat, le gestionnaire fixe la responsabilité");
         }
-        long joursDepuisSouscription = ChronoUnit.DAYS.between(dateSouscription, dateSinistre);
-        boolean tropTot = joursDepuisSouscription < 15;
-        boolean troisieme = sinistresComptabilisesSur12Mois >= 2;
-        if (tropTot || troisieme) {
-            this.indemnisationSuspendue = true;
+        retenirResponsabilite(declaration.constat().responsabilite(), date);
+    }
+
+    /** A4 : par le gestionnaire, seulement s'il n'y a pas de constat. */
+    public void fixerResponsabilite(Responsabilite responsabilite, LocalDate date) {
+        exigerDeclaration();
+        if (declaration.constat() != null) {
+            throw new IllegalStateException("avec un constat, la responsabilité vient du constat");
         }
+        retenirResponsabilite(responsabilite, date);
     }
 
-    /** A18 — classé sans suite : ne compte ni pour le bonus-malus ni pour A12. */
-    public void classerSansSuite() {
-        this.classeSansSuite = true;
-        this.indemnisationSuspendue = false;
-    }
-
-    /**
-     * A7 — une expertise est obligatoire si les dommages sont estimés à plus de 1 500 €.
-     */
-    public void estimerDommages(Montant estimation) {
-        this.dommagesEstimes = Objects.requireNonNull(estimation);
+    /** A7. H5 : une nouvelle estimation remplace la précédente. */
+    public void estimerDommages(DommagesEstimes dommages) {
+        exigerDossierEnCours();
+        this.dommages = Objects.requireNonNull(dommages);
     }
 
     public boolean expertiseObligatoire() {
-        return dommagesEstimes != null && dommagesEstimes.superieurA(new Montant(1500));
+        return dommages != null && dommages.exigeExpertise();
     }
 
-    /** Enregistre la réponse d'Expertis (valeur du véhicule), sans coder Expertis. */
-    public void enregistrerExpertise(Montant valeurVehicule) {
-        this.valeurVehiculeFixeeParExpert = Objects.requireNonNull(valeurVehicule);
+    public void missionnerExpert() {
+        exigerEtat(EtatDossier.EN_INSTRUCTION);
+        this.etat = EtatDossier.EN_EXPERTISE;
+    }
+
+    public void enregistrerExpertise(RapportExpertise rapport) {
+        exigerEtat(EtatDossier.EN_EXPERTISE);
+        this.rapport = Objects.requireNonNull(rapport);
+        this.etat = EtatDossier.EN_INSTRUCTION;
+    }
+
+    /** H9 : la contre-expertise remplace le rapport, un nouveau montant reste à proposer. */
+    public void enregistrerContreExpertise(RapportExpertise rapport) {
+        exigerEtat(EtatDossier.MONTANT_CONTESTE);
+        if (!contreExpertiseDemandee()) {
+            throw new IllegalStateException("aucune contre-expertise demandée");
+        }
+        this.rapport = Objects.requireNonNull(rapport);
+        this.etat = EtatDossier.EN_INSTRUCTION;
+    }
+
+    public void enregistrerFacture(Facture facture) {
+        exigerDossierEnCours();
+        this.facture = Objects.requireNonNull(facture);
     }
 
     /**
-     * A8 — l'indemnité ne dépasse jamais la valeur du véhicule fixée par l'expert.
+     * A12, A18. Les 15 jours sont calendaires, de la souscription à la date du sinistre (H11).
+     * L'historique compte les sinistres passés : avec 2, celui-ci est le 3e (H1).
      */
-    public Montant proposerIndemnite(Montant coutReparation, Montant franchise) {
-        Objects.requireNonNull(coutReparation);
-        Objects.requireNonNull(franchise);
-        garantirIndemnisable();
-        if (expertiseObligatoire() && valeurVehiculeFixeeParExpert == null) {
+    public void evaluerSuspicionFraude(ContratLu contrat, HistoriqueSinistres historique, LocalDate date) {
+        if (etat == EtatDossier.CLASSE_SANS_SUITE) {
+            return;
+        }
+        exigerDossierEnCours();
+        if (JoursCalendaires.entre(contrat.souscription(), sinistre.date()).nombre() < 15) {
+            suspendre(MotifSuspicion.SOUSCRIPTION_RECENTE, date);
+        } else if (historique.compterSur12Mois(sinistre.date()) >= 2) {
+            suspendre(MotifSuspicion.TROISIEME_SINISTRE, date);
+        }
+    }
+
+    /** H10 : l'équipe vol et fraude lève la suspension, le gestionnaire reste le même. */
+    public void leverSuspension() {
+        exigerEtat(EtatDossier.INDEMNISATION_SUSPENDUE);
+        if (suspensionConfirmee) {
+            throw new IllegalStateException("une suspension confirmée ne se lève pas");
+        }
+        this.etat = etatAvantSuspension;
+    }
+
+    /** La suite d'une suspension confirmée reste la question ouverte Q4. */
+    public void confirmerSuspension() {
+        exigerEtat(EtatDossier.INDEMNISATION_SUSPENDUE);
+        this.suspensionConfirmee = true;
+    }
+
+    /** Calculée par le domain service CalculIndemnite. */
+    public Montant baseIndemnite() {
+        return CALCUL.base(sinistre.garantie(), responsabilite, rapport, facture);
+    }
+
+    /** La franchise se connaît avant l'indemnité. */
+    public Franchise franchiseApplicable(List<BaremeFranchises> baremes) {
+        exigerDeclaration();
+        TiersIdentifie tiers = declaration.constat() != null ? declaration.constat().tiers() : null;
+        Garage garage = facture != null ? facture.garage() : null;
+        return CALCUL.franchise(sinistre, garage, responsabilite, tiers, baremes);
+    }
+
+    /** A7, A8, A9, A12. H8 : chez un réparateur agréé à franchise nulle, le choix vaut accord. */
+    public Montant proposerIndemnite(List<BaremeFranchises> baremes, LocalDate date) {
+        exigerNonSuspendue();
+        boolean apresContestation = etat == EtatDossier.MONTANT_CONTESTE && !contreExpertiseDemandee();
+        if (etat != EtatDossier.EN_INSTRUCTION && !apresContestation) {
+            throw new IndemniteRefusee("le dossier ne permet pas de proposer un montant : " + etat);
+        }
+        if (expertiseObligatoire() && rapport == null) {
             throw new IndemniteRefusee(
                     "une expertise est obligatoire si les dommages sont estimés à plus de 1 500 €");
         }
-        if (valeurVehiculeFixeeParExpert == null) {
-            throw new IndemniteRefusee(
-                    "impossible de proposer une indemnité sans valeur du véhicule fixée par l'expert");
+        Montant base = baseIndemnite();
+        Franchise franchise = franchiseApplicable(baremes);
+        Montant indemnite = CALCUL.indemnite(base, franchise);
+        Contestation contestation = proposition != null ? proposition.contestation() : null;
+        this.proposition = new MontantPropose(indemnite, date, contestation);
+        boolean choixVautAccord = rapport == null && facture != null && facture.garage().estAgree()
+                && franchise.equals(Franchise.AUCUNE) && contestation == null;
+        if (choixVautAccord) {
+            this.accord = new Accord(facture.date(), OrigineAccord.CHOIX_REPARATEUR_AGREE);
+            this.etat = EtatDossier.ACCORD_DONNE;
+        } else {
+            this.etat = EtatDossier.MONTANT_PROPOSE;
         }
-
-        Montant base = coutReparation.superieurA(valeurVehiculeFixeeParExpert)
-                ? valeurVehiculeFixeeParExpert
-                : coutReparation;
-        Montant indemnite = base.moins(franchise);
-
-        if (indemnite.superieurA(valeurVehiculeFixeeParExpert)) {
-            throw new IndemniteRefusee(
-                    "l'indemnité ne dépasse jamais la valeur du véhicule fixée par l'expert");
-        }
-
-        this.montantPropose = indemnite;
         return indemnite;
     }
 
-    /**
-     * Tente de verser un montant libre — refuse si supérieur à la valeur expert (A8).
-     */
-    public void verser(Montant indemnite) {
-        Objects.requireNonNull(indemnite);
-        garantirIndemnisable();
-        if (valeurVehiculeFixeeParExpert == null) {
-            throw new IndemniteRefusee("pas de valeur du véhicule fixée par l'expert");
-        }
-        if (indemnite.superieurA(valeurVehiculeFixeeParExpert)) {
-            throw new IndemniteRefusee(
-                    "l'indemnité ne dépasse jamais la valeur du véhicule fixée par l'expert");
-        }
-        this.montantPropose = indemnite;
+    /** A10. H2 : seul ce geste donne l'accord, le silence ne fait rien. */
+    public void accepterMontant(LocalDate date) {
+        exigerNonSuspendue();
+        exigerEtat(EtatDossier.MONTANT_PROPOSE);
+        this.accord = new Accord(date, OrigineAccord.ACCEPTATION);
+        this.etat = EtatDossier.ACCORD_DONNE;
     }
 
-    /** A11 — l'assuré peut contester le montant une seule fois. */
-    public void contesterMontant() {
-        if (montantPropose == null) {
+    /** A11. H9 : la contestation reste portée par le montant proposé. */
+    public void contesterMontant(LocalDate date, Demande contreExpertise) {
+        exigerNonSuspendue();
+        if (proposition == null) {
             throw new ContestationRefusee("aucun montant proposé à contester");
         }
-        if (contestations >= 1) {
-            throw new ContestationRefusee(
-                    "l'assuré peut contester le montant une seule fois");
+        if (etat != EtatDossier.MONTANT_PROPOSE && etat != EtatDossier.MONTANT_CONTESTE) {
+            throw new ContestationRefusee("le montant ne peut plus être contesté : " + etat);
         }
-        contestations++;
+        this.proposition = proposition.contester(new Contestation(date, contreExpertise));
+        this.etat = EtatDossier.MONTANT_CONTESTE;
     }
 
-    /** Acceptation explicite du montant par l'assuré → démarre le délai A10. */
-    public void accepterMontant(LocalDate dateAccord) {
-        if (montantPropose == null) {
-            throw new IllegalStateException("aucun montant proposé à accepter");
-        }
-        this.dateAccordAssuré = Objects.requireNonNull(dateAccord);
-    }
-
-    /**
-     * H2 — si l'assuré ne répond pas sous 15 jours, acceptation tacite
-     * (hypothèse section 12 point 2, faute de dossier étudiant section 9).
-     */
-    public void constaterSilenceAssuré(LocalDate dateProposition, LocalDate aujourdhui) {
-        if (montantPropose == null) {
-            throw new IllegalStateException("aucun montant proposé");
-        }
-        if (dateAccordAssuré != null) {
-            return;
-        }
-        long jours = ChronoUnit.DAYS.between(dateProposition, aujourdhui);
-        if (jours >= JOURS_SILENCE_ACCEPTATION_TACITE) {
-            this.dateAccordAssuré = dateProposition.plusDays(JOURS_SILENCE_ACCEPTATION_TACITE);
-        }
-    }
-
-    /**
-     * A10 — l'indemnité est versée sous 30 jours après l'accord de l'assuré.
-     * PaySûr n'est pas codé : on enregistre seulement la date de versement simulée.
-     */
-    public void enregistrerVersement(LocalDate dateVersement) {
-        if (dateAccordAssuré == null) {
-            throw new IllegalStateException("pas d'accord de l'assuré (ni tacite) sur le montant");
-        }
-        long jours = ChronoUnit.DAYS.between(dateAccordAssuré, dateVersement);
-        if (jours > 30) {
+    /** A10, A16 : le montant versé est le montant proposé, rien d'autre. */
+    public void verser(Assure assure, LocalDate date) {
+        exigerNonSuspendue();
+        exigerEtat(EtatDossier.ACCORD_DONNE);
+        Garage garage = facture != null ? facture.garage() : null;
+        Versement nouveau = Versement.pour(proposition.indemnite(), assure, garage, date);
+        if (!nouveau.estDansLeDelai(accord)) {
             throw new DelaiVersementDepasse(
                     "l'indemnité est versée sous 30 jours après l'accord de l'assuré");
         }
+        this.versement = nouveau;
+        this.etat = EtatDossier.VERSE;
     }
 
-    private void garantirIndemnisable() {
-        if (indemnisationSuspendue) {
+    /** Résultat traduit par l'ACL de PaySûr. Un virement rejeté est à refaire : l'accord reste. */
+    public void enregistrerResultatVersement(ResultatVersement resultat) {
+        exigerEtat(EtatDossier.VERSE);
+        this.versement = versement.avecResultat(resultat);
+        if (resultat == ResultatVersement.REJETE) {
+            this.etat = EtatDossier.ACCORD_DONNE;
+        }
+    }
+
+    /** A2 : seul le gestionnaire du dossier décide d'un refus. */
+    public void refuser(GestionnaireId auteur) {
+        exigerDossierEnCours();
+        if (!gestionnaire.equals(auteur)) {
+            throw new IllegalStateException("seul le gestionnaire du dossier décide d'un refus");
+        }
+        this.etat = EtatDossier.REFUSE;
+    }
+
+    /** A18 : doublon ou déclaration retirée. */
+    public void classerSansSuite() {
+        exigerDossierEnCours();
+        this.etat = EtatDossier.CLASSE_SANS_SUITE;
+    }
+
+    /** A15. Le fait qui déclenche la clôture reste la question ouverte Q13. */
+    public void cloturer() {
+        if (etat != EtatDossier.VERSE && etat != EtatDossier.REFUSE
+                && etat != EtatDossier.CLASSE_SANS_SUITE) {
+            throw new IllegalStateException("le dossier ne peut pas être clôturé : " + etat);
+        }
+        this.etat = EtatDossier.CLOTURE;
+    }
+
+    private void retenirResponsabilite(Responsabilite responsabilite, LocalDate date) {
+        this.responsabilite = Objects.requireNonNull(responsabilite);
+        this.dateResponsabilite = Objects.requireNonNull(date);
+    }
+
+    private void suspendre(MotifSuspicion motif, LocalDate date) {
+        this.suspicion = new SuspicionFraude(motif, date);
+        this.etatAvantSuspension = etat;
+        this.etat = EtatDossier.INDEMNISATION_SUSPENDUE;
+    }
+
+    private boolean contreExpertiseDemandee() {
+        return proposition != null && proposition.contestation() != null
+                && proposition.contestation().contreExpertise() == Demande.DEMANDEE;
+    }
+
+    private void exigerDeclaration() {
+        if (declaration == null) {
+            throw new IllegalStateException("aucune déclaration enregistrée");
+        }
+    }
+
+    private void exigerEtat(EtatDossier attendu) {
+        if (etat != attendu) {
+            throw new IllegalStateException("état attendu : " + attendu + ", état réel : " + etat);
+        }
+    }
+
+    private void exigerNonSuspendue() {
+        if (etat == EtatDossier.INDEMNISATION_SUSPENDUE) {
             throw new IndemnisationSuspendue(
                     "suspicion de fraude : indemnisation suspendue (équipe vol et fraude)");
+        }
+    }
+
+    private void exigerDossierEnCours() {
+        if (etat == EtatDossier.VERSE || etat == EtatDossier.REFUSE
+                || etat == EtatDossier.CLASSE_SANS_SUITE || etat == EtatDossier.CLOTURE) {
+            throw new IllegalStateException("le dossier n'est plus en cours : " + etat);
         }
     }
 

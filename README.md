@@ -14,12 +14,14 @@ Dans IntelliJ : **File > Open**, puis choisir ce dossier (celui qui contient
 src/main/java/fr/td/
     Verifications.java   programme de vérifications à lancer
     Verificateur.java    outil (verifier, attendu, refuse, differents)
-    Scenario.java        scénarios de test
+    Scenario.java        rejeu des cinq situations vécues
     domaine/             modèle : value objects, entités, règles
+    acl/                 traduction de PaySûr et d'Expertis
 ```
 
 Voir aussi `README.txt` (consignes du TD) et `NOTES-SECTION8.md`
-(évolution du modèle / points qui coincent).
+(points qui coincent). Les noms, les règles A1 à A18 et les hypothèses H1 à H15 et les scénarios SC1 à SC3
+viennent du dossier de modélisation.
 
 ## Lancer les vérifications
 

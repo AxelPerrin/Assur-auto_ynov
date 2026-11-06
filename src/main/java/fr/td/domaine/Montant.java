@@ -1,9 +1,9 @@
 package fr.td.domaine;
 
-/**
- * Somme d'argent en euros (indemnité, franchise, valeur du véhicule, estimation).
- */
+/** Somme d'argent en euros. Les centimes de PaySûr restent hors du modèle. */
 public record Montant(int euros) {
+
+    public static final Montant ZERO = new Montant(0);
 
     public Montant {
         if (euros < 0) {
@@ -17,5 +17,10 @@ public record Montant(int euros) {
 
     public Montant moins(Montant autre) {
         return new Montant(Math.max(0, euros - autre.euros));
+    }
+
+    /** Moitié arrondie à l'euro inférieur : on ne paie jamais plus (priorité 1). */
+    public Montant moitie() {
+        return new Montant(euros / 2);
     }
 }

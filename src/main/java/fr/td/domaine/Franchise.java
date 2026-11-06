@@ -1,35 +1,17 @@
 package fr.td.domaine;
 
-/**
- * Franchise applicable à un sinistre (A5, A6).
- */
-public record Franchise(int euros) {
+import java.util.Objects;
+
+/** Part retirée de l'indemnité (A5, A6). */
+public record Franchise(Montant montant) {
+
+    public static final Franchise AUCUNE = new Franchise(Montant.ZERO);
 
     public Franchise {
-        if (euros < 0) {
-            throw new IllegalArgumentException("une franchise ne peut pas être négative");
-        }
+        Objects.requireNonNull(montant);
     }
 
     public Montant enMontant() {
-        return new Montant(euros);
-    }
-
-    /**
-     * A5 — barème ; A6 — pas de franchise si non responsable et tiers identifié.
-     */
-    public static Franchise pour(Garantie garantie, boolean reparateurAgree,
-                                 Responsabilite responsabilite, boolean tiersIdentifie) {
-        if (responsabilite != null
-                && responsabilite.pourcentage() == 0
-                && tiersIdentifie) {
-            return new Franchise(0);
-        }
-        return switch (garantie) {
-            case TOUS_RISQUES -> new Franchise(300);
-            case VOL -> new Franchise(500);
-            case BRIS_DE_GLACE -> new Franchise(reparateurAgree ? 0 : 100);
-            case TIERS -> new Franchise(0);
-        };
+        return montant;
     }
 }

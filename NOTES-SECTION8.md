@@ -1,31 +1,38 @@
-# Section 8 — Évolution du modèle / ce qui coince
+# Notes de code : ce qui coince
 
-## Règle orpheline tentée : A13 (+ A14)
+Ces notes suivent la section 8.1 du dossier de modélisation.
+Les hypothèses H1 à H15 et les questions Q1 à Q13 sont dans sa section 9.
 
-**Règle.** Bonus-malus : × 1,25 (100 %), × 1,125 (50 %), × 0,95 sans sinistre responsable ; bornes 0,50–3,50. Recalcul **à l’échéance annuelle**, jamais le jour du sinistre.
+## Règles orphelines : A13, A14, déclenchement de A17
 
-**Tentative.** `CoefficientBonusMalus.apresSinistreResponsable` et `recalculerAEcheance` codent les facteurs et refusent le mauvais jour (`RecalculRefuse`).
+- `CoefficientBonusMalus` ne garde que ses bornes (0,50 à 3,50).
+- Les facteurs et le recalcul à l'échéance annuelle ne sont pas codés : ils vivent dans ContratPlus.
+  Il n'y a donc pas de vérification A14. L'essai précédent reste dans l'historique Git.
+- Le modèle garde le fait utile : `DossierSinistre.dateResponsabilite` (H4).
+- La prime impayée et la relance vivent dans ContratPlus. `ContratLu` lit seulement la période de suspension.
 
-**Ce qui coince.**
+## Règles sur plusieurs objets
 
-| Problème | Détail |
-|----------|--------|
-| Objet manquant | Pas d’entité **Contrat** dans Assur'Auto : les contrats restent dans **ContratPlus** (hors périmètre). |
-| Info au mauvais endroit | Le coefficient « officiel » vit dans ContratPlus (`police`, `avenant`). Notre record n’est qu’une projection locale. |
-| Dépendance externe | Sans API ContratPlus, on ne peut ni lire l’échéance réelle ni **persister** le nouveau coefficient. |
-| Croisement A14 / A18 | Savoir si un dossier classé sans suite doit être exclu du malus exige un historique contrat que nous n’avons pas. |
+- **A15** : `DossierSinistre` garde un gestionnaire, `Gestionnaire` compte ses dossiers.
+  Les deux appels (`ouvrir`, `cloturer`) sont séparés : rien ne garantit qu'ils restent d'accord.
+- **A12** : `HistoriqueSinistres` est donné en entrée. Aucun objet n'est chargé de le construire.
+- **A5, A6, A8, A9** : le calcul est sorti dans le domain service `CalculIndemnite`.
 
-**Conclusion.** A13 est partiellement jouable (calcul + garde A14) mais **orpheline pour l’application métier réelle** tant que ContratPlus n’expose pas un port anti-corruption.
+## Informations introuvables
 
-## Autres points durs
+- **Jours fériés** : aucun calendrier dans le dossier client. `JoursOuvres` n'exclut que le week-end.
+- **ContratPlus** : la relance et la suspension ne sont pas citées dans ce qu'il expose.
+- **Date de l'accident de M. Caron** : le récit date la déclaration. `Scenario` prend le 14.
+- **ContratPlus** : aucune ACL codée, `ContratLu` est simulé. Celles de PaySûr et d'Expertis sont dans `fr.td.acl`.
 
-- **A3 / A17** : état « actif / suspendu » et date de relance → ContratPlus uniquement ; on simule des booléens dans les vérifs.
-- **A12 « 3e sinistre »** : le compteur 12 mois devrait agréger tous les dossiers de l’assuré ; sans agrégat Assuré/historique, on passe le compte en paramètre (et **H1** tranche le périmètre de comptage).
-- **A10 / PaySûr** : on vérifie le délai sur une date de versement simulée ; on ne code pas les codes `SENT` / `REJECTED_IBAN`.
+## Découpage
 
-## Hypothèses retenues (pas de dossier étudiant section 9)
+Les six contextes sont décrits dans le dossier. Le code garde `fr.td.domaine` pour eux, plus `fr.td.acl`.
 
-Issues de la **section 12** du sujet Assur'Auto :
+## Questions ouvertes visibles dans le code
 
-- **H1** — Les bris de glace (et sinistres non responsables) **comptent** pour le « 3e sinistre en 12 mois » de A12.
-- **H2** — Silence de l’assuré **15 jours** après proposition = **acceptation tacite** ; le délai A10 part de cette date.
+- **H2 et Q1** : aucune acceptation tacite, aucun délai de silence.
+- **Q4** : `confirmerSuspension` laisse le dossier suspendu, la suite n'est pas décidée.
+- **Q7** : après un virement rejeté, `verser` garde la date de l'accord : au-delà de 30 jours, il refuse.
+- **Q9** : le barème n'a pas de ligne tiers. `baseIndemnite` applique A9, `proposerIndemnite` refuse de donner un chiffre.
+- **Q13** : `cloturer` reste une action explicite.

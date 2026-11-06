@@ -1,9 +1,6 @@
 package fr.td.domaine;
 
-/** Garantie souscrite sur le contrat (lue depuis ContratPlus, jamais codée ici). */
+/** Garantie du contrat (A1), lue dans ContratPlus. */
 public enum Garantie {
-    TIERS,
-    VOL,
-    BRIS_DE_GLACE,
-    TOUS_RISQUES
+    TIERS, VOL, BRIS_DE_GLACE, TOUS_RISQUES
 }

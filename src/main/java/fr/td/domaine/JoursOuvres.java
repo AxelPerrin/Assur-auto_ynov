@@ -4,27 +4,29 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 
 /**
- * Jours ouvrés : du lundi au vendredi (hors jours fériés — non gérés ici).
+ * Nombre de jours ouvrés (A2). Le calendrier des jours fériés manque au dossier client :
+ * seuls le samedi et le dimanche sont exclus.
  */
-public final class JoursOuvres {
+public record JoursOuvres(int nombre) {
 
-    private JoursOuvres() {
+    public JoursOuvres {
+        if (nombre < 0) {
+            throw new IllegalArgumentException("un nombre de jours ne peut pas être négatif");
+        }
     }
 
-    /** Nombre de jours ouvrés strictement après {@code debut}, jusqu'à {@code fin} inclus. */
-    public static int entre(LocalDate debut, LocalDate fin) {
-        if (fin.isBefore(debut)) {
-            return -1;
-        }
-        int count = 0;
-        LocalDate d = debut.plusDays(1);
-        while (!d.isAfter(fin)) {
-            DayOfWeek jour = d.getDayOfWeek();
-            if (jour != DayOfWeek.SATURDAY && jour != DayOfWeek.SUNDAY) {
-                count++;
+    /** H6 : le jour de départ n'est pas compté, la date de fin l'est. */
+    public static JoursOuvres entre(LocalDate debut, LocalDate fin) {
+        int nombre = 0;
+        for (LocalDate jour = debut.plusDays(1); !jour.isAfter(fin); jour = jour.plusDays(1)) {
+            if (jour.getDayOfWeek() != DayOfWeek.SATURDAY && jour.getDayOfWeek() != DayOfWeek.SUNDAY) {
+                nombre++;
             }
-            d = d.plusDays(1);
         }
-        return count;
+        return new JoursOuvres(nombre);
+    }
+
+    public boolean depasse(JoursOuvres autre) {
+        return nombre > autre.nombre;
     }
 }

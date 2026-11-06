@@ -4,9 +4,7 @@ import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 
-/**
- * Gestionnaire sinistres : suit chaque dossier de bout en bout (A15).
- */
+/** Gestionnaire : seul objet qui voit tous ses dossiers ouverts (A15). */
 public class Gestionnaire {
 
     public static final int MAX_DOSSIERS_OUVERTS = 60;
@@ -26,9 +24,7 @@ public class Gestionnaire {
         return dossiersOuverts.size();
     }
 
-    /**
-     * A15 — un gestionnaire a au plus 60 dossiers ouverts.
-     */
+    /** A15 : au plus 60 dossiers ouverts. */
     public void ouvrir(DossierSinistreId dossier) {
         Objects.requireNonNull(dossier);
         if (dossiersOuverts.contains(dossier)) {
