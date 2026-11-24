@@ -1,7 +1,7 @@
 # Notes de code : ce qui coince
 
 Ces notes suivent la section 8.1 du dossier de modélisation.
-Les hypothèses H1 à H15 et les questions Q1 à Q13 sont dans sa section 9.
+Les hypothèses H1 à H22 et les questions restées ouvertes sont dans sa section 9.
 
 ## Règles orphelines : A13, A14, déclenchement de A17
 
@@ -15,7 +15,7 @@ Les hypothèses H1 à H15 et les questions Q1 à Q13 sont dans sa section 9.
 
 - **A15** : `DossierSinistre` garde un gestionnaire, `Gestionnaire` compte ses dossiers.
   Les deux appels (`ouvrir`, `cloturer`) sont séparés : rien ne garantit qu'ils restent d'accord.
-- **A12** : `HistoriqueSinistres` est donné en entrée. Aucun objet n'est chargé de le construire.
+- **A12** : décidée par `SuspicionFraude.evaluer` (Vol et fraude). `HistoriqueSinistres` reste donné en entrée.
 - **A5, A6, A8, A9** : le calcul est sorti dans le domain service `CalculIndemnite`.
 
 ## Informations introuvables
@@ -23,16 +23,21 @@ Les hypothèses H1 à H15 et les questions Q1 à Q13 sont dans sa section 9.
 - **Jours fériés** : aucun calendrier dans le dossier client. `JoursOuvres` n'exclut que le week-end.
 - **ContratPlus** : la relance et la suspension ne sont pas citées dans ce qu'il expose.
 - **Date de l'accident de M. Caron** : le récit date la déclaration. `Scenario` prend le 14.
-- **ContratPlus** : aucune ACL codée, `ContratLu` est simulé. Celles de PaySûr et d'Expertis sont dans `fr.td.acl`.
+- **ContratPlus** : son format exact manque. L'ACL `fr.td.indemnisation.acl` suppose un format (H16).
 
 ## Découpage
 
-Les six contextes sont décrits dans le dossier. Le code garde `fr.td.domaine` pour eux, plus `fr.td.acl`.
+Un package par contexte sous `fr.td` : `declaration`, `indemnisation` (core), `expertise`, `voletfraude`,
+`baremes`, `versement`. Chaque ACL est dans un sous-package `acl` du contexte qu'elle protège.
+Aucune classe partagée : chaque contexte a ses propres `Montant`, `Nom`, `Garantie`…, et traduit ce
+qu'il reçoit d'un autre contexte (par exemple `Garantie.depuis(...)` dans l'Indemnisation).
+Seul `DossierSinistreId` passe d'un contexte à l'autre, comme le permet le sujet.
+Un mot, deux modèles : `indemnisation.Versement` et `versement.Versement`, liés par `DossierSinistreId`.
 
 ## Questions ouvertes visibles dans le code
 
-- **H2 et Q1** : aucune acceptation tacite, aucun délai de silence.
-- **Q4** : `confirmerSuspension` laisse le dossier suspendu, la suite n'est pas décidée.
-- **Q7** : après un virement rejeté, `verser` garde la date de l'accord : au-delà de 30 jours, il refuse.
-- **Q9** : le barème n'a pas de ligne tiers. `baseIndemnite` applique A9, `proposerIndemnite` refuse de donner un chiffre.
-- **Q13** : `cloturer` reste une action explicite.
+- **H2 et H21** : aucune acceptation tacite ; le dossier reste en « montant proposé » sans limite automatique.
+- **H18** : après `confirmerSuspension`, le gestionnaire peut refuser le dossier.
+- **H19** : après un virement rejeté, `verser` garde la date de l'accord : au-delà de 30 jours, il refuse.
+- **H22** : la garantie tiers seule n'a pas de franchise (`CalculIndemnite.franchise`).
+- **H20** : un dossier versé ne se clôture qu'après la confirmation de PaySûr (`SuiviDuVirement`).

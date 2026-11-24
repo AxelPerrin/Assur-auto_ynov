@@ -2,10 +2,23 @@ package fr.td;
 
 import static fr.td.Verificateur.*;
 
-import fr.td.acl.ReponseInconnue;
-import fr.td.acl.TraducteurExpertis;
-import fr.td.acl.TraducteurPaySur;
-import fr.td.domaine.*;
+import fr.td.baremes.*;
+import fr.td.declaration.*;
+import fr.td.expertise.*;
+import fr.td.expertise.acl.TraducteurExpertis;
+import fr.td.indemnisation.*;
+import fr.td.indemnisation.acl.PoliceContratPlus;
+import fr.td.indemnisation.acl.TraducteurContratPlus;
+import fr.td.indemnisation.DossierSinistreId;
+import fr.td.indemnisation.Garantie;
+import fr.td.indemnisation.JoursCalendaires;
+import fr.td.indemnisation.Montant;
+import fr.td.indemnisation.Nom;
+import fr.td.indemnisation.Periode;
+import fr.td.versement.ResultatVersement;
+import fr.td.versement.SuiviDuVirement;
+import fr.td.versement.acl.TraducteurPaySur;
+import fr.td.voletfraude.*;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -14,8 +27,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Vérifications des règles A1 à A18, des hypothèses H1 à H15 et des scénarios SC1 à SC3
- * du dossier de modélisation.
+ * Vérifications des règles A1 à A18, des hypothèses H1 à H22, des événements EV1 et EV2,
+ * des ACL et des scénarios SC1 à SC3 du dossier de modélisation.
+ * Un package par contexte, sans classe partagée : chaque contexte traduit ce qu'il reçoit.
  * A14 n'a pas de vérification : la règle est orpheline. A13 ne garde que ses bornes.
  * ContratPlus, Expertis et PaySûr sont simulés par de simples valeurs.
  */
@@ -27,8 +41,8 @@ public class Verifications {
     static final Assure ASSURE = new Assure(new Nom("Assuré de test"));
     static final Garage AGREE = new Garage(new Nom("Réparateur de Saumur"), Agrement.AGREE);
     static final Garage AUTRE = new Garage(new Nom("Autre garage"), Agrement.NON_AGREE);
-    static final TiersIdentifie TIERS = new TiersIdentifie(new Nom("Autre conducteur"));
-    static final Conducteur CONDUCTEUR = new Conducteur(new Nom("Conducteur principal"), Role.PRINCIPAL);
+    static final TiersIdentifie TIERS = new TiersIdentifie(new fr.td.declaration.Nom("Autre conducteur"));
+    static final Conducteur CONDUCTEUR = new Conducteur(new fr.td.declaration.Nom("Conducteur principal"), Role.PRINCIPAL);
     static final List<BaremeFranchises> BAREMES = List.of(bareme(2024, 300), bareme(2025, 300));
 
     public static void main(String[] args) {
@@ -74,15 +88,14 @@ public class Verifications {
         });
         verifier("A5", "le barème donne 300 €, 500 €, 0 € et 100 €", () -> {
             BaremeFranchises b = BAREMES.get(1);
-            Responsabilite r = new Responsabilite(100);
-            attendu(new Montant(300), b.franchisePour(Garantie.TOUS_RISQUES, null, r, null).enMontant());
-            attendu(new Montant(500), b.franchisePour(Garantie.VOL, null, r, null).enMontant());
-            attendu(new Montant(0), b.franchisePour(Garantie.BRIS_DE_GLACE, AGREE, r, null).enMontant());
-            attendu(new Montant(100), b.franchisePour(Garantie.BRIS_DE_GLACE, AUTRE, r, null).enMontant());
+            attendu(300, b.franchisePour(fr.td.baremes.Garantie.TOUS_RISQUES, Agrement.NON_AGREE).enMontant().euros());
+            attendu(500, b.franchisePour(fr.td.baremes.Garantie.VOL, Agrement.NON_AGREE).enMontant().euros());
+            attendu(0, b.franchisePour(fr.td.baremes.Garantie.BRIS_DE_GLACE, Agrement.AGREE).enMontant().euros());
+            attendu(100, b.franchisePour(fr.td.baremes.Garantie.BRIS_DE_GLACE, Agrement.NON_AGREE).enMontant().euros());
         });
         verifier("A6", "pas de franchise si non responsable et tiers identifié", () -> {
-            attendu(Franchise.AUCUNE, BAREMES.get(1).franchisePour(
-                    Garantie.TOUS_RISQUES, null, new Responsabilite(0), TIERS));
+            attendu(Franchise.AUCUNE, new CalculIndemnite().franchise(
+                    sinistre(Garantie.TOUS_RISQUES, MARDI), null, new Responsabilite(0), TIERS, BAREMES));
         });
         verifier("A7", "au-delà de 1 500 € estimés, aucun montant sans rapport d'expertise", () -> {
             DossierSinistre dossier = dossierInstruit("D-A7", Garantie.TOUS_RISQUES, new Responsabilite(100));
@@ -134,8 +147,7 @@ public class Verifications {
         verifier("A12", "3e sinistre en 12 mois : indemnisation suspendue", () -> {
             DossierSinistre dossier = dossierInstruit("D-A12C", Garantie.TOUS_RISQUES, new Responsabilite(100));
             dossier.evaluerSuspicionFraude(contratAncien(),
-                    historique(ligne(MARDI.minusMonths(2), EtatDossier.CLOTURE),
-                            ligne(MARDI.minusMonths(11), EtatDossier.CLOTURE)), JEUDI);
+                    historique(ligne(MARDI.minusMonths(2), false), ligne(MARDI.minusMonths(11), false)), JEUDI);
             attendu(MotifSuspicion.TROISIEME_SINISTRE, dossier.suspicion().motif());
         });
         verifier("A13", "le coefficient de bonus-malus garde ses bornes (calcul orphelin)", () -> {
@@ -165,14 +177,14 @@ public class Verifications {
             attendu(EtatDossier.CLASSE_SANS_SUITE, dossier.etat());
         });
         verifier("A18", "un dossier classé sans suite n'entre pas dans le compte de A12", () -> {
-            attendu(0, historique(ligne(MARDI.minusMonths(1), EtatDossier.CLASSE_SANS_SUITE))
+            attendu(0, historique(ligne(MARDI.minusMonths(1), true))
                     .compterSur12Mois(MARDI));
         });
 
-        titre("Hypothèses H1 à H15");
+        titre("Hypothèses H1 à H22");
         verifier("H1", "bris de glace et sinistres non responsables comptent, sur 12 mois", () -> {
-            HistoriqueSinistres h = historique(ligne(MARDI.minusMonths(1), EtatDossier.CLOTURE),
-                    ligne(MARDI.minusMonths(13), EtatDossier.CLOTURE));
+            HistoriqueSinistres h = historique(ligne(MARDI.minusMonths(1), false),
+                    ligne(MARDI.minusMonths(13), false));
             attendu(1, h.compterSur12Mois(MARDI));
         });
         verifier("H2", "le silence ne vaut pas accord, A10 ne démarre pas", () -> {
@@ -184,7 +196,7 @@ public class Verifications {
         });
         verifier("H3", "un conducteur non déclaré est noté, le sinistre reste couvert", () -> {
             Sinistre sinistre = sinistre(Garantie.TOUS_RISQUES, MARDI);
-            Conducteur fils = new Conducteur(new Nom("Fils"), Role.NON_DECLARE);
+            Conducteur fils = new Conducteur(new fr.td.declaration.Nom("Fils"), Role.NON_DECLARE);
             DossierSinistre dossier = new DossierSinistre(new DossierSinistreId("D-H3"), sinistre, REY);
             dossier.enregistrerDeclaration(Declaration.de(sinistre, MARDI, Canal.EN_LIGNE, new Photos(List.of()), null, fils));
             dossier.noterConducteur(contratAncien());
@@ -202,7 +214,7 @@ public class Verifications {
             dossier.estimerDommages(new DommagesEstimes(new Montant(1000)));
             dossier.estimerDommages(new DommagesEstimes(new Montant(2000)));
             attendu(true, dossier.expertiseObligatoire());
-            attendu(new Montant(500), dossier.franchiseApplicable(BAREMES).enMontant());
+            attendu(500, dossier.franchiseApplicable(BAREMES).enMontant().euros());
         });
         verifier("H6", "vol du week-end : 2 jours ouvrés courent lundi et mardi", () -> {
             LocalDate samedi = LocalDate.of(2025, 3, 8);
@@ -257,24 +269,25 @@ public class Verifications {
         verifier("H12", "bris de glace et vol : 0 % sans geste, franchise toujours due", () -> {
             DossierSinistre dossier = dossierInstruit("D-H12", Garantie.VOL, null);
             attendu(0, dossier.responsabilite().pourcentage());
-            attendu(new Montant(500), dossier.franchiseApplicable(BAREMES).enMontant());
+            attendu(500, dossier.franchiseApplicable(BAREMES).enMontant().euros());
         });
         verifier("H13", "à 50 %, la franchise s'applique entière", () -> {
-            attendu(new Montant(300), BAREMES.get(1).franchisePour(
-                    Garantie.TOUS_RISQUES, null, new Responsabilite(50), TIERS).enMontant());
+            attendu(300, new CalculIndemnite().franchise(
+                    sinistre(Garantie.TOUS_RISQUES, MARDI), null, new Responsabilite(50), TIERS, BAREMES).enMontant().euros());
         });
         verifier("H14", "le barème applicable est celui de la date du sinistre", () -> {
             List<BaremeFranchises> baremes = List.of(bareme(2024, 250), bareme(2025, 300));
             DossierSinistre dossier = dossierInstruit("D-H14", Garantie.TOUS_RISQUES, new Responsabilite(100));
-            attendu(new Montant(300), dossier.franchiseApplicable(baremes).enMontant());
+            attendu(300, dossier.franchiseApplicable(baremes).enMontant().euros());
             attendu(250, BaremeFranchises.enVigueurLe(LocalDate.of(2024, 6, 1), baremes)
-                    .franchisePour(Garantie.TOUS_RISQUES, null, new Responsabilite(100), null)
+                    .franchisePour(fr.td.baremes.Garantie.TOUS_RISQUES, Agrement.NON_AGREE)
                     .enMontant().euros());
         });
-        verifier("Q9", "garantie tiers à 50 % : pas de ligne au barème, pas de chiffre inventé", () -> {
-            DossierSinistre dossier = dossierInstruit("D-Q9", Garantie.TIERS, new Responsabilite(50));
+        verifier("H22", "garantie tiers seule : pas de franchise, la moitié des dommages à 50 %", () -> {
+            DossierSinistre dossier = dossierInstruit("D-H22", Garantie.TIERS, new Responsabilite(50));
             dossier.enregistrerFacture(new Facture(new Montant(900), AUTRE, JEUDI));
-            refuse(() -> dossier.proposerIndemnite(BAREMES, JEUDI));
+            attendu(Franchise.AUCUNE, dossier.franchiseApplicable(BAREMES));
+            attendu(new Montant(450), dossier.proposerIndemnite(BAREMES, JEUDI));
         });
 
         verifier("H15", "un code inconnu de PaySûr ou d'Expertis est refusé, jamais deviné", () -> {
@@ -282,12 +295,12 @@ public class Verifications {
             refuse(() -> new TraducteurExpertis().rapport(3200, 4800, "XYZ"));
         });
 
-        titre("ACL : PaySûr et Expertis");
+        titre("ACL : ContratPlus, PaySûr et Expertis");
         verifier("ACL", "les codes et les centimes de PaySûr deviennent des mots du modèle", () -> {
             TraducteurPaySur paySur = new TraducteurPaySur();
             attendu(ResultatVersement.CONFIRME, paySur.resultat("SENT"));
             attendu(ResultatVersement.REJETE, paySur.resultat("REJECTED_IBAN"));
-            attendu(new Montant(620), paySur.montant(62000));
+            attendu(620, paySur.montant(62000).euros());
             refuse(() -> paySur.montant(62050));
         });
         verifier("ACL", "les champs d'Expertis deviennent un RapportExpertise", () -> {
@@ -299,11 +312,93 @@ public class Verifications {
             DossierSinistre dossier = dossierExpertise("D-IBAN");
             dossier.proposerIndemnite(BAREMES, JEUDI);
             dossier.accepterMontant(JEUDI);
-            dossier.verser(ASSURE, JEUDI);
-            dossier.enregistrerResultatVersement(new TraducteurPaySur().resultat("REJECTED_IBAN"));
+            fr.td.versement.Versement virement = fr.td.versement.Versement.depuis(dossier.verser(ASSURE, JEUDI))
+                    .avecResultat(new TraducteurPaySur().resultat("REJECTED_IBAN"));
+            new SuiviDuVirement().quand(virement, dossier);
             attendu(EtatDossier.ACCORD_DONNE, dossier.etat());
             dossier.verser(ASSURE, JEUDI.plusDays(1));
             attendu(EtatDossier.VERSE, dossier.etat());
+        });
+
+        verifier("ACL", "une police ContratPlus devient un ContratLu", () -> {
+            ContratLu contrat = new TraducteurContratPlus().contrat(policeContratPlus("TOUS RISQUES"));
+            attendu(Set.of(Garantie.TIERS, Garantie.TOUS_RISQUES), contrat.garanties());
+            attendu(new Vehicule("Clio 2011"), contrat.vehicule());
+            attendu(false, contrat.actifLe(LocalDate.of(2025, 2, 10)));
+            attendu(true, contrat.actifLe(MARDI));
+        });
+        verifier("ACL", "une suspension de la police ContratPlus rend le contrat inactif (A17)", () -> {
+            PoliceContratPlus suspendue = new PoliceContratPlus("POL-0043", "Clio 2011", "Assuré de test",
+                    "Assuré de test", List.of("TIERS"), LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31),
+                    List.<LocalDate[]>of(new LocalDate[] {MARDI.minusDays(1), MARDI.plusDays(1)}),
+                    List.of("Conducteur principal"), 5000, 1.0);
+            ContratLu contrat = new TraducteurContratPlus().contrat(suspendue);
+            attendu(false, contrat.actifLe(MARDI));
+            attendu(true, contrat.actifLe(JEUDI));
+        });
+        verifier("H16", "un libellé de garantie inconnu de ContratPlus est refusé", () -> {
+            refuse(() -> new TraducteurContratPlus().contrat(policeContratPlus("ASSISTANCE")));
+        });
+
+        titre("Événements du core et un mot, deux modèles");
+        verifier("EV1", "CouvertureVerifiee est produite, rien ne change si A3 refuse", () -> {
+            DossierSinistre couvert = dossierDeclare("D-EV1", Garantie.VOL, MARDI, MARDI, null);
+            attendu(new CouvertureVerifiee(couvert.id()), couvert.verifierCouverture(contratAncien()));
+            DossierSinistre refuse = dossierDeclare("D-EV1B", Garantie.VOL, MARDI, MARDI, null);
+            refuse(() -> refuse.verifierCouverture(contrat(Set.of(Garantie.TIERS))));
+            attendu(EtatDossier.DECLARE, refuse.etat());
+        });
+        verifier("EV2", "IndemniteVersee est produite, rien ne change si A10 refuse", () -> {
+            DossierSinistre dossier = dossierExpertise("D-EV2");
+            dossier.proposerIndemnite(BAREMES, JEUDI);
+            dossier.accepterMontant(JEUDI);
+            refuse(() -> dossier.verser(ASSURE, JEUDI.plusDays(31)));
+            attendu(EtatDossier.ACCORD_DONNE, dossier.etat());
+            attendu(null, dossier.versement());
+            attendu(new IndemniteVersee(dossier.id(), new Montant(2900), new Destinataire(ASSURE.nom()), JEUDI),
+                    dossier.verser(ASSURE, JEUDI));
+        });
+        verifier("2 modèles", "Versement : deux classes, un même DossierSinistreId", () -> {
+            DossierSinistre dossier = dossierExpertise("D-2M");
+            dossier.proposerIndemnite(BAREMES, JEUDI);
+            dossier.accepterMontant(JEUDI);
+            fr.td.versement.Versement virement = fr.td.versement.Versement.depuis(dossier.verser(ASSURE, JEUDI));
+            attendu(dossier.id(), virement.dossier());
+            attendu(dossier.versement().indemnite().euros(), virement.indemnite().euros());
+            attendu(ResultatVersement.EN_ATTENTE, virement.resultat());
+        });
+
+        titre("Hotspots tranchés au J2");
+        verifier("H8", "réparateur agréé mais franchise de 300 € : il faut accepter le montant", () -> {
+            DossierSinistre dossier = dossierInstruit("D-H8C", Garantie.TOUS_RISQUES, new Responsabilite(100));
+            dossier.enregistrerFacture(new Facture(new Montant(900), AGREE, JEUDI));
+            attendu(new Montant(600), dossier.proposerIndemnite(BAREMES, JEUDI));
+            attendu(null, dossier.accord());
+        });
+        verifier("H18", "une suspension confirmée laisse le gestionnaire refuser le dossier", () -> {
+            DossierSinistre dossier = dossierInstruit("D-H18", Garantie.TOUS_RISQUES, new Responsabilite(100));
+            dossier.evaluerSuspicionFraude(contratSouscritLe(MARDI.minusDays(2)), historique(), JEUDI);
+            dossier.confirmerSuspension();
+            dossier.refuser(REY);
+            attendu(EtatDossier.REFUSE, dossier.etat());
+        });
+        verifier("H19", "un virement rejeté se refait, mais les 30 jours partent toujours de l'accord", () -> {
+            DossierSinistre dossier = dossierExpertise("D-H19");
+            dossier.proposerIndemnite(BAREMES, JEUDI);
+            dossier.accepterMontant(JEUDI);
+            dossier.verser(ASSURE, JEUDI.plusDays(20));
+            dossier.enregistrerVirementRejete();
+            refuse(() -> dossier.verser(ASSURE, JEUDI.plusDays(31)));
+        });
+        verifier("H20", "un dossier versé ne se clôture qu'après la confirmation de PaySûr", () -> {
+            DossierSinistre dossier = dossierExpertise("D-H20");
+            dossier.proposerIndemnite(BAREMES, JEUDI);
+            dossier.accepterMontant(JEUDI);
+            fr.td.versement.Versement virement = fr.td.versement.Versement.depuis(dossier.verser(ASSURE, JEUDI));
+            refuse(dossier::cloturer);
+            new SuiviDuVirement().quand(virement.avecResultat(new TraducteurPaySur().resultat("SENT")), dossier);
+            dossier.cloturer();
+            attendu(EtatDossier.CLOTURE, dossier.etat());
         });
 
         titre("Domain service : CalculIndemnite");
@@ -362,19 +457,20 @@ public class Verifications {
         Franchise vol = franchise(500);
         Franchise risques = franchise(tousRisques);
         return new BaremeFranchises(
-                new Periode(LocalDate.of(annee, 1, 1), LocalDate.of(annee, 12, 31)),
-                Map.of(Agrement.AGREE, Map.of(Garantie.TOUS_RISQUES, risques, Garantie.VOL, vol,
-                                Garantie.BRIS_DE_GLACE, Franchise.AUCUNE),
-                        Agrement.NON_AGREE, Map.of(Garantie.TOUS_RISQUES, risques, Garantie.VOL, vol,
-                                Garantie.BRIS_DE_GLACE, franchise(100))));
+                new fr.td.baremes.Periode(LocalDate.of(annee, 1, 1), LocalDate.of(annee, 12, 31)),
+                Map.of(Agrement.AGREE, Map.of(fr.td.baremes.Garantie.TOUS_RISQUES, risques,
+                                fr.td.baremes.Garantie.VOL, vol, fr.td.baremes.Garantie.BRIS_DE_GLACE, Franchise.AUCUNE),
+                        Agrement.NON_AGREE, Map.of(fr.td.baremes.Garantie.TOUS_RISQUES, risques,
+                                fr.td.baremes.Garantie.VOL, vol, fr.td.baremes.Garantie.BRIS_DE_GLACE, franchise(100))));
     }
 
     static Franchise franchise(int euros) {
-        return new Franchise(new Montant(euros));
+        return new Franchise(new fr.td.baremes.Montant(euros));
     }
 
     static Sinistre sinistre(Garantie garantie, LocalDate date) {
-        return new Sinistre(date, new Lieu("Saumur"), new Circonstances("Récit de test"), garantie);
+        return new Sinistre(date, new Lieu("Saumur"), new Circonstances("Récit de test"),
+                fr.td.declaration.Garantie.valueOf(garantie.name()));
     }
 
     static DossierSinistre dossier(String id, Garantie garantie, LocalDate date) {
@@ -416,8 +512,8 @@ public class Verifications {
     }
 
     static RapportExpertise rapport(int valeur, int cout, CodeVei code) {
-        return new RapportExpertise(new ValeurExpert(new Montant(valeur)),
-                new CoutReparation(new Montant(cout)), code);
+        return new RapportExpertise(new ValeurExpert(new fr.td.expertise.Montant(valeur)),
+                new CoutReparation(new fr.td.expertise.Montant(cout)), code);
     }
 
     static ContratLu contratAncien() {
@@ -440,12 +536,19 @@ public class Verifications {
                 new ValeurDeclaree(new Montant(5000)), new CoefficientBonusMalus(1.0));
     }
 
+    /** ContratPlus simulé : ce qu'il envoie, avec ses mots (H16). */
+    static PoliceContratPlus policeContratPlus(String garantie) {
+        return new PoliceContratPlus("POL-0042", "Clio 2011", "Assuré de test", "Assuré de test",
+                List.of("TIERS", garantie), LocalDate.of(2025, 3, 1), LocalDate.of(2026, 2, 28),
+                List.of(), List.of("Conducteur principal"), 5000, 1.0);
+    }
+
     static HistoriqueSinistres historique(HistoriqueSinistres.Ligne... lignes) {
         return new HistoriqueSinistres(List.of(lignes));
     }
 
-    static HistoriqueSinistres.Ligne ligne(LocalDate date, EtatDossier etat) {
-        return new HistoriqueSinistres.Ligne(sinistre(Garantie.BRIS_DE_GLACE, date), etat);
+    static HistoriqueSinistres.Ligne ligne(LocalDate date, boolean classeSansSuite) {
+        return new HistoriqueSinistres.Ligne(date, classeSansSuite);
     }
 
     static Gestionnaire gestionnaireAvec60DossiersOuverts() {

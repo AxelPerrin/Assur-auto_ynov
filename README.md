@@ -15,12 +15,16 @@ src/main/java/fr/td/
     Verifications.java   programme de vérifications à lancer
     Verificateur.java    outil (verifier, attendu, refuse, differents)
     Scenario.java        rejeu des cinq situations vécues
-    domaine/             modèle : value objects, entités, règles
-    acl/                 traduction de PaySûr et d'Expertis
+    declaration/         contexte Déclaration
+    indemnisation/       contexte Indemnisation (core), avec acl/ pour ContratPlus
+    expertise/           contexte Expertise, avec acl/ pour Expertis
+    voletfraude/         contexte Vol et fraude
+    baremes/             contexte Barèmes
+    versement/           contexte Versement, avec acl/ pour PaySûr
 ```
 
 Voir aussi `README.txt` (consignes du TD) et `NOTES-SECTION8.md`
-(points qui coincent). Les noms, les règles A1 à A18 et les hypothèses H1 à H15 et les scénarios SC1 à SC3
+(points qui coincent). Les noms, les règles A1 à A18 et les hypothèses H1 à H22, les événements et les scénarios SC1 à SC3
 viennent du dossier de modélisation.
 
 ## Lancer les vérifications
